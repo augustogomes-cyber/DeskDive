@@ -123,16 +123,40 @@ pub(crate) fn classify_coverage_window(
 
 #[cfg(any(windows, test))]
 pub(super) fn web_url(input: &str) -> Result<String, DesktopError> {
-    if input.trim() != input
-        || input.contains(char::is_control)
-        || !url::Url::parse(input).is_ok_and(|url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.has_host()
-                && input
-                    .split_once("://")
-                    .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(url.scheme()))
-        })
-    {
+    if input.trim() != input || input.contains(char::is_control) || input.is_empty() {
+        return Err(DesktopError::InvalidInput("Invalid URL".into()));
+    }
+    let lower = input.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("shell:") {
+        let ok = matches!(
+            rest,
+            "downloads"
+                | "documents"
+                | "desktop"
+                | "my pictures"
+                | "my video"
+                | "my music"
+                | "profile"
+                | "personal"
+                | "recyclebinfolder"
+        );
+        if ok {
+            return Ok(input.to_owned());
+        }
+    }
+    if matches!(
+        lower.as_str(),
+        "ms-settings:" | "ms-settings:home" | "calculator:"
+    ) {
+        return Ok(input.to_owned());
+    }
+    if !url::Url::parse(input).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.has_host()
+            && input
+                .split_once("://")
+                .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(url.scheme()))
+    }) {
         return Err(DesktopError::InvalidInput(
             "Expected an HTTP or HTTPS URL".into(),
         ));

@@ -85,7 +85,11 @@ pub(super) async fn dispatch_url(
     cancel: CancellationToken,
 ) -> Result<DispatchDisposition, DesktopError> {
     let url = web_url(url)?;
+    let scheme = url::Url::parse(&url).ok().map(|u| u.scheme().to_string());
     shell_worker(cancel, move |ready| {
+        // http/https: resolve handler for post-launch verification path.
+        // shell:/ms-settings:/calculator: dispatch directly via ShellExecute.
+        let _ = scheme;
         shell_execute(Destination::Url(url), ready)
     })
     .await
@@ -128,8 +132,12 @@ impl Launcher {
         F: Future<Output = Result<Evidence, ControlError>>,
     {
         let handler = async {
-            let url = url::Url::parse(&web_url(url).ok()?).ok()?;
-            let scheme = url.scheme().to_owned();
+            let raw = web_url(url).ok()?;
+            let parsed = url::Url::parse(&raw).ok()?;
+            let scheme = parsed.scheme().to_owned();
+            if !matches!(scheme.as_str(), "http" | "https") {
+                return None;
+            }
             tokio::task::spawn_blocking(move || protocol_handler(&scheme))
                 .await
                 .ok()?

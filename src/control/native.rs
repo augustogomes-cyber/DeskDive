@@ -457,6 +457,31 @@ pub(super) fn http_url(target: &str) -> Option<Url> {
     (matches!(url.scheme(), "http" | "https") && url.has_host()).then_some(url)
 }
 
+pub(super) fn allowed_shell_url(target: &str) -> bool {
+    if target.contains(char::is_control) || target.trim() != target || target.is_empty() {
+        return false;
+    }
+    let lower = target.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("shell:") {
+        return matches!(
+            rest,
+            "downloads"
+                | "documents"
+                | "desktop"
+                | "my pictures"
+                | "my video"
+                | "my music"
+                | "profile"
+                | "personal"
+                | "recyclebinfolder"
+        );
+    }
+    matches!(
+        lower.as_str(),
+        "ms-settings:" | "ms-settings:home" | "calculator:"
+    )
+}
+
 pub(super) fn validate_target(intent: &str, target: &str) -> Result<(), ControlError> {
     if target.trim().is_empty()
         || target.trim().starts_with('-')
@@ -464,9 +489,9 @@ pub(super) fn validate_target(intent: &str, target: &str) -> Result<(), ControlE
     {
         return Err(ControlError::InvalidRequest("Invalid native target".into()));
     }
-    if intent == "open_url" && http_url(target).is_none() {
+    if intent == "open_url" && http_url(target).is_none() && !allowed_shell_url(target) {
         return Err(ControlError::InvalidRequest(
-            "Expected an HTTP or HTTPS URL".into(),
+            "Expected an HTTP/HTTPS URL or allowed shell location".into(),
         ));
     }
     #[cfg(windows)]

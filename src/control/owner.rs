@@ -1609,12 +1609,15 @@ impl Owner {
                 if let Ok(BrainInput::Text(text)) = &result {
                     let caps = self.desktop.capabilities();
                     let active = self.last.as_ref().and_then(|o| o.active_window.as_ref());
-                    if caps.capture
-                        && caps.input_injection
-                        && let Some(update) = instant::parse_browser(text, active)
-                    {
-                        self.submit_instant(update, reply).await;
-                        return;
+                    if caps.capture && caps.input_injection {
+                        if let Some(update) = instant::parse(text) {
+                            self.submit_instant(update, reply).await;
+                            return;
+                        }
+                        if let Some(update) = instant::parse_browser(text, active) {
+                            self.submit_instant(update, reply).await;
+                            return;
+                        }
                     }
                 }
                 if let Err(error) = &result {
