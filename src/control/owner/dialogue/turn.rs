@@ -93,11 +93,13 @@ impl Owner {
             }));
             return;
         } else {
-            self.desktop
-                .capabilities()
-                .capture
-                .then(|| instant::parse(&text))
-                .flatten()
+            let caps = self.desktop.capabilities();
+            let active = self.last.as_ref().and_then(|o| o.active_window.as_ref());
+            if caps.capture && caps.input_injection {
+                instant::parse(&text).or_else(|| instant::parse_browser(&text, active))
+            } else {
+                None
+            }
         };
         self.admit_command(origin, text, reply, instant).await;
     }

@@ -19,31 +19,122 @@ pub(super) fn parse(text: &str) -> Option<Update> {
     if text.is_empty() || text.chars().count() > 80 {
         return None;
     }
-    let lower = text.to_ascii_lowercase();
+    let lower = text.to_lowercase();
     if [" and ", " then ", "然后", "接着", "并且", ";", "，", ","]
         .iter()
         .any(|connector| lower.contains(connector))
     {
         return None;
     }
-    if lower.starts_with("open ") {
-        return open_target(text["open ".len()..].trim());
+    if lower.starts_with("open ")
+        || lower.starts_with("abrir ")
+        || lower.starts_with("abre ")
+        || lower.starts_with("go to ")
+        || lower.starts_with("goto ")
+        || lower.starts_with("navigate to ")
+    {
+        let n = if lower.starts_with("open ") {
+            "open ".len()
+        } else if lower.starts_with("abrir ") {
+            "abrir ".len()
+        } else if lower.starts_with("abre ") {
+            "abre ".len()
+        } else if lower.starts_with("go to ") {
+            "go to ".len()
+        } else if lower.starts_with("goto ") {
+            "goto ".len()
+        } else {
+            "navigate to ".len()
+        };
+        return open_target(text[n..].trim());
     }
-    if lower.starts_with("type ") {
-        return type_text(&text["type ".len()..]);
+    if lower.starts_with("type ")
+        || lower.starts_with("digite ")
+        || lower.starts_with("digitar ")
+        || lower.starts_with("escreva ")
+        || lower.starts_with("escrever ")
+    {
+        let n = if lower.starts_with("type ") {
+            "type ".len()
+        } else if lower.starts_with("digite ") {
+            "digite ".len()
+        } else if lower.starts_with("digitar ") {
+            "digitar ".len()
+        } else if lower.starts_with("escreva ") {
+            "escreva ".len()
+        } else {
+            "escrever ".len()
+        };
+        return type_text(&text[n..]);
     }
-    if lower.starts_with("press ") {
-        return press_chord(text["press ".len()..].trim());
+    if lower.starts_with("press ")
+        || lower.starts_with("pressione ")
+        || lower.starts_with("aperte ")
+        || lower.starts_with("tecle ")
+        || lower.starts_with("tecla ")
+    {
+        let n = if lower.starts_with("press ") {
+            "press ".len()
+        } else if lower.starts_with("pressione ") {
+            "pressione ".len()
+        } else if lower.starts_with("aperte ") {
+            "aperte ".len()
+        } else if lower.starts_with("tecle ") {
+            "tecle ".len()
+        } else {
+            "tecla ".len()
+        };
+        return press_chord(text[n..].trim());
     }
     // Named target / focus commands (explicit, conservative).
     if lower.starts_with("point to ")
+        || lower.starts_with("apontar para ")
+        || lower.starts_with("aponte para ")
         || lower.starts_with("look at ")
+        || lower.starts_with("olhar para ")
+        || lower.starts_with("veja ")
         || (lower.starts_with("inspect ") && !matches!(lower.as_str(), "inspect screen"))
+        || lower.starts_with("inspecionar ")
         || lower.starts_with("focus window ")
+        || lower.starts_with("focar janela ")
+        || lower.starts_with("foque janela ")
+        || lower.starts_with("focar em ")
         || lower.starts_with("click button ")
+        || lower.starts_with("clique no botao ")
+        || lower.starts_with("clique no bot?o ")
+        || lower.starts_with("clicar no botao ")
+        || lower.starts_with("clicar no bot?o ")
+        || lower.starts_with("click on ")
+        || lower.starts_with("clique em ")
+        || lower.starts_with("clicar em ")
     {
-        if lower.starts_with("click button ") {
-            let target = text["click button ".len()..]
+        if lower.starts_with("click button ")
+            || lower.starts_with("clique no botao ")
+            || lower.starts_with("clique no bot?o ")
+            || lower.starts_with("clicar no botao ")
+            || lower.starts_with("clicar no bot?o ")
+            || lower.starts_with("click on ")
+            || lower.starts_with("clique em ")
+            || lower.starts_with("clicar em ")
+        {
+            let prefix_len = if lower.starts_with("click button ") {
+                "click button ".len()
+            } else if lower.starts_with("clique no bot?o ") {
+                "clique no bot?o ".len()
+            } else if lower.starts_with("clique no botao ") {
+                "clique no botao ".len()
+            } else if lower.starts_with("clicar no bot?o ") {
+                "clicar no bot?o ".len()
+            } else if lower.starts_with("clicar no botao ") {
+                "clicar no botao ".len()
+            } else if lower.starts_with("click on ") {
+                "click on ".len()
+            } else if lower.starts_with("clique em ") {
+                "clique em ".len()
+            } else {
+                "clicar em ".len()
+            };
+            let target = text[prefix_len..]
                 .trim()
                 .trim_end_matches(['.', '!', '?'])
                 .trim();
