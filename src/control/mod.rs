@@ -981,6 +981,8 @@ pub struct ControlStatus {
     pub pause_cause: Option<PauseCause>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub error_pause: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_progress: Option<crate::host::ReviewProgress>,
 }
 
 pub(crate) fn is_false(value: &bool) -> bool {
