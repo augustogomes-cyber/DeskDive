@@ -1,4 +1,4 @@
-﻿use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -56,11 +56,13 @@ impl WorkflowStore {
     }
 
     fn validate(name: &WorkflowName, workflow: &Workflow) -> io::Result<()> {
-        ControlValidation::workflow(workflow).map_err(|e| {
-            io::Error::new(io::ErrorKind::InvalidInput, e.to_string())
-        })?;
+        ControlValidation::workflow(workflow)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
         if name.as_str().is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid workflow name"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid workflow name",
+            ));
         }
         Ok(())
     }
@@ -72,7 +74,10 @@ impl WorkflowStore {
         let bytes = serde_json::to_vec_pretty(&entry)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         if bytes.len() > Self::MAX_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Workflow too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Workflow too large",
+            ));
         }
         let path = self.path(&entry.name);
         let tmp = super::credentials::sibling(&path, &format!("{}.json.tmp", uuid::Uuid::new_v4()));
@@ -99,14 +104,21 @@ impl WorkflowStore {
         let file = open_private_upgrading(&path)?;
         let meta = file.metadata()?;
         if meta.len() as usize > Self::MAX_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Workflow too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Workflow too large",
+            ));
         }
         let mut text = String::new();
-        file.take((Self::MAX_BYTES + 1) as u64).read_to_string(&mut text)?;
+        file.take((Self::MAX_BYTES + 1) as u64)
+            .read_to_string(&mut text)?;
         let entry: NamedWorkflow = serde_json::from_str(&text)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         if &entry.name != name {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Workflow name mismatch"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Workflow name mismatch",
+            ));
         }
         Self::validate(&entry.name, &entry.workflow)?;
         Ok(entry)

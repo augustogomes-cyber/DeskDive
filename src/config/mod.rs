@@ -22,8 +22,8 @@ pub mod memory;
 pub mod migrate;
 pub mod persist;
 pub mod policy;
-pub mod workflows;
 pub mod shell;
+pub mod workflows;
 pub use shell::{PromptTarget, ShellProfile, ShellSettings};
 
 pub use credentials::{CredentialsStore, EnvFileStore, SecretSource, SecretValue};
