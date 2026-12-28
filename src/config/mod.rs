@@ -22,6 +22,7 @@ pub mod memory;
 pub mod migrate;
 pub mod persist;
 pub mod policy;
+pub mod workflows;
 pub mod shell;
 pub use shell::{PromptTarget, ShellProfile, ShellSettings};
 
