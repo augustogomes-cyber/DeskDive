@@ -26,6 +26,9 @@ pub(super) fn parse(text: &str) -> Option<Update> {
     {
         return None;
     }
+    if let Some(action) = show_targets_command(&lower) {
+        return Some(action);
+    }
     if lower.starts_with("open ")
         || lower.starts_with("abrir ")
         || lower.starts_with("abre ")
@@ -591,6 +594,37 @@ fn parse_target_ref(text: &str) -> Option<Target> {
     Some(Target::Query(raw.to_string()))
 }
 
+fn show_targets_command(lower: &str) -> Option<Update> {
+    let phrase = lower.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+    let phrase = phrase.trim_end_matches(['.', '!', '?']).trim();
+    let show = matches!(
+        phrase,
+        "show targets"
+            | "list targets"
+            | "targets"
+            | "show buttons"
+            | "list buttons"
+            | "mostrar alvos"
+            | "listar alvos"
+            | "mostre alvos"
+            | "liste alvos"
+            | "alvos"
+            | "mostrar botoes"
+            | "mostrar botões"
+            | "listar botoes"
+            | "listar botões"
+            | "mostre botoes"
+            | "mostre botões"
+            | "liste botoes"
+            | "liste botões"
+    );
+    show.then_some(Update::SemanticAction {
+        intent: "list_targets".into(),
+        target: String::new(),
+        expected_effect: "Show target refs".into(),
+    })
+}
+
 fn open_url(target: &str) -> Option<Update> {
     if target.starts_with('-') || target.contains(|c: char| c.is_whitespace() || c.is_control()) {
         return None;
@@ -821,6 +855,22 @@ mod tests {
             Some(Update::Ready(Action::Inspect {
                 target: Some(Target::Query("Save".into()))
             }))
+        );
+        assert_eq!(
+            parse("show targets"),
+            Some(Update::SemanticAction {
+                intent: "list_targets".into(),
+                target: String::new(),
+                expected_effect: "Show target refs".into(),
+            })
+        );
+        assert_eq!(
+            parse("mostrar alvos"),
+            Some(Update::SemanticAction {
+                intent: "list_targets".into(),
+                target: String::new(),
+                expected_effect: "Show target refs".into(),
+            })
         );
         assert_eq!(
             parse("highlight 12"),

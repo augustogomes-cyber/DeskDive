@@ -322,6 +322,9 @@ pub(super) fn effect(update: &Update) -> Effect {
         _ if matches!(ControlValidation::background_target(update), Some((_, ""))) => {
             Effect::ReadOnly
         }
+        Update::SemanticAction { intent, .. } if intent.eq_ignore_ascii_case("list_targets") => {
+            Effect::ReadOnly
+        }
         Update::SemanticAction { .. } | Update::Block(_) => Effect::DesktopInput,
         Update::Ready(action) => match action {
             Action::Move { .. }

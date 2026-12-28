@@ -1061,6 +1061,56 @@ impl Work {
                 effect = expected_effect;
                 match intent.to_ascii_lowercase().as_str() {
                     "press_button" => return self.press_button(&before).await,
+                    "list_targets" => {
+                        let binding = self
+                            .semantic
+                            .as_ref()
+                            .ok_or(RefusalCode::StaleContext)
+                            .map_err(DesktopError::Preflight)?;
+                        let mut markers = Vec::new();
+                        let mut listed = 0usize;
+                        for node in &binding.sample.nodes {
+                            if node.protected {
+                                continue;
+                            }
+                            let Some(name) = node
+                                .name
+                                .as_ref()
+                                .map(|s| s.trim())
+                                .filter(|s| !s.is_empty())
+                            else {
+                                continue;
+                            };
+                            let Some(bounds) = node.bounds else {
+                                continue;
+                            };
+                            let Ok(center) = crate::models::motor::center(bounds, before.bounds)
+                            else {
+                                continue;
+                            };
+                            markers.push(crate::overlay::OverlayShape::Box { bounds });
+                            markers.push(crate::overlay::OverlayShape::Label {
+                                at: center,
+                                text: format!("#{}", node.id),
+                            });
+                            listed += 1;
+                            let _ = name;
+                            if listed >= 40 {
+                                break;
+                            }
+                        }
+                        if listed == 0 {
+                            return Ok(ResultMsg::Failed("No named targets available".into()));
+                        }
+                        self.markers.clear();
+                        self.markers.extend(markers);
+                        let receipt = Receipt {
+                            observation_id: before.observation_id,
+                            started_at: Instant::now(),
+                            completed_at: Instant::now(),
+                        };
+                        return Ok(executed(receipt, None));
+                    }
                     "clipboard_paste" => {
                         let primitive = if target.is_empty() {
                             Primitive::Key {

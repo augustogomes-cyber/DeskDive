@@ -101,7 +101,9 @@ impl ControlValidation {
                         "Expected an exact application/button label or application/?",
                     )?;
                 }
-                if !intent.eq_ignore_ascii_case("clipboard_paste") {
+                if !intent.eq_ignore_ascii_case("clipboard_paste")
+                    && !intent.eq_ignore_ascii_case("list_targets")
+                {
                     require(
                         !target.trim().is_empty(),
                         "target must be a nonblank string",
