@@ -147,6 +147,10 @@ impl SafetyAdmission {
                 Ok(decision) => decision,
                 Err(err) => return refusal(err),
             }
+        } else if matches!(update, Update::SemanticAction { intent, .. } if intent.eq_ignore_ascii_case("list_targets"))
+        {
+            // Read-only local overlay action; no desktop target to resolve/pin.
+            super::PolicyDecision::Pass
         } else {
             let pin = match work.resolve(update, &frame, frame.bounds).await {
                 Ok(pin) => pin,
