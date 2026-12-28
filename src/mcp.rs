@@ -1092,6 +1092,7 @@ fn tool_schemas() -> Value {
     use control::block::*;
     let number = json!({"type":"integer","minimum":0});
     let text = json!({"type":"string"});
+    let name = json!({"type":"string","minLength":1,"maxLength":48,"pattern":"^[A-Za-z0-9_-]+$"});
     let id = json!({"type":"string","pattern":"^[0-9]+$"});
     let source = json!({"type":"object","required":["surface_id","observation_id"],
         "properties":{"surface_id":id,"observation_id":id}});
@@ -1211,6 +1212,21 @@ fn tool_schemas() -> Value {
                 "post_action":{"type":"string","enum":["automatic","client_managed"],"default":"automatic","description":"For point moves, clicks and scrolls, client_managed skips optional verification. Local review and progress checks still apply."},
                 "return_observation":{"type":"boolean","default":false,"description":"Return a fresh final JPEG for move, click, scroll, drag, text, key or an actuating block or workflow. A missing image does not undo the action."}
             },"additionalProperties":false}},
+        {"name":"desktop_workflow_save","description":"Save or replace a named local workflow definition (no execution).","inputSchema":{
+            "type":"object","required":["name","workflow"],"additionalProperties":false,"properties":{"name":name,"workflow":workflow}}},
+        {"name":"desktop_workflow_list","description":"List saved local workflow names.","inputSchema":empty},
+        {"name":"desktop_workflow_get","description":"Load a saved local workflow definition.","inputSchema":{
+            "type":"object","required":["name"],"additionalProperties":false,"properties":{"name":name}}},
+        {"name":"desktop_workflow_delete","description":"Delete a saved local workflow definition.","inputSchema":{
+            "type":"object","required":["name"],"additionalProperties":false,"properties":{"name":name}}},
+        {"name":"desktop_workflow_run","description":"Run a saved local workflow by name using the latest delivered observation (same guardrails as desktop_act workflow).","inputSchema":{
+            "type":"object","required":["name","request_id"],"additionalProperties":false,"properties":{
+                "name":name,
+                "request_id":{"type":"string","pattern":"^[0-9]+$"},
+                "coordinates":coordinates,
+                "post_action":{"type":"string","enum":["automatic"],"default":"automatic"},
+                "return_observation":{"type":"boolean","default":false}
+            }}},
         {"name":"overlay_annotate","description":"Append shapes on the captured desktop, including in Guide. An empty list clears the canvas. Unavailable during review.","inputSchema":{
             "type":"object","properties":{"envelope":envelope,"base_revision":number,"request_id":id,"shapes":{"type":"array","items":shape}},"required":["shapes"],"additionalProperties":false}},
         {"name":"session_status","description":"Read session state, look up a result, or take a HUD command addressed to this client.","inputSchema":{
@@ -1482,7 +1498,16 @@ impl Dispatcher<'_> {
         if !args.is_object() {
             return Err(error(-32602, "Expected an arguments object"));
         }
-        if matches!(scope, Scope::Stateless(None)) && name != "desktop_observe" {
+        if matches!(scope, Scope::Stateless(None))
+            && !matches!(
+                name,
+                "desktop_observe"
+                    | "desktop_workflow_save"
+                    | "desktop_workflow_list"
+                    | "desktop_workflow_get"
+                    | "desktop_workflow_delete"
+            )
+        {
             return Err(invalid_handle());
         }
         if let Binding::Shell { stateless } = &self.binding {
@@ -1571,6 +1596,11 @@ impl Dispatcher<'_> {
             }
             "desktop_observe" => self.observe(capture_params(args)?, scope).await,
             "desktop_act" => self.act(act_params(args)?, scope).await,
+            "desktop_workflow_save" => self.workflow_save(args).await,
+            "desktop_workflow_list" => self.workflow_list(args).await,
+            "desktop_workflow_get" => self.workflow_get(args).await,
+            "desktop_workflow_delete" => self.workflow_delete(args).await,
+            "desktop_workflow_run" => self.workflow_run(args, scope).await,
             "overlay_annotate" => self.annotate(params(args)?, scope).await,
             _ => Err(error(-32602, "Unknown tool")),
         }
@@ -2034,6 +2064,143 @@ impl ClientSession<'_> {
 }
 
 impl Dispatcher<'_> {
+    fn workflow_store() -> Result<crate::config::workflows::WorkflowStore, Value> {
+        let root = crate::config::default_config_dir()
+            .ok_or_else(|| error(-32000, "Config directory unavailable"))?;
+        crate::config::workflows::WorkflowStore::new(root)
+            .map_err(|e| error(-32000, format!("Workflow store unavailable: {e}")))
+    }
+
+    async fn workflow_save(&self, args: Value) -> Result<Outbound, Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Req {
+            name: crate::config::workflows::WorkflowName,
+            workflow: control::Workflow,
+        }
+        let Req { name, workflow } = params(args)?;
+        control::ControlValidation::workflow(&workflow).map_err(control_error)?;
+        let store = Self::workflow_store()?;
+        let saved = store
+            .save(name.clone(), workflow)
+            .map_err(|e| error(-32000, format!("Failed to save workflow: {e}")))?;
+        Ok(tool_result(
+            json!({
+                "status": "saved",
+                "name": saved.name.as_str(),
+                "steps": saved.workflow.steps.len(),
+                "checkpoints": saved.workflow.checkpoints,
+            }),
+            false,
+        ))
+    }
+
+    async fn workflow_list(&self, args: Value) -> Result<Outbound, Value> {
+        if args != json!({}) {
+            return Err(error(-32602, "This tool takes no arguments"));
+        }
+        let store = Self::workflow_store()?;
+        let names = store
+            .list()
+            .map_err(|e| error(-32000, format!("Failed to list workflows: {e}")))?;
+        Ok(tool_result(json!({"workflows": names}), false))
+    }
+
+    async fn workflow_get(&self, args: Value) -> Result<Outbound, Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Req {
+            name: crate::config::workflows::WorkflowName,
+        }
+        let Req { name } = params(args)?;
+        let store = Self::workflow_store()?;
+        let entry = store.load(&name).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                error(-32002, format!("Workflow not found: {}", name.as_str()))
+            }
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => {
+                error(-32602, format!("Invalid workflow: {e}"))
+            }
+            _ => error(-32000, format!("Failed to load workflow: {e}")),
+        })?;
+        Ok(tool_result(json!(entry), false))
+    }
+
+    async fn workflow_delete(&self, args: Value) -> Result<Outbound, Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Req {
+            name: crate::config::workflows::WorkflowName,
+        }
+        let Req { name } = params(args)?;
+        let store = Self::workflow_store()?;
+        // load first to report not found cleanly? delete is idempotent in store; better explicit.
+        let path_exists = store.load(&name).is_ok();
+        if !path_exists {
+            return Err(error(
+                -32002,
+                format!("Workflow not found: {}", name.as_str()),
+            ));
+        }
+        store
+            .delete(&name)
+            .map_err(|e| error(-32000, format!("Failed to delete workflow: {e}")))?;
+        Ok(tool_result(
+            json!({"status":"deleted","name":name.as_str()}),
+            false,
+        ))
+    }
+
+    async fn workflow_run(&self, args: Value, scope: Scope) -> Result<Outbound, Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Req {
+            name: crate::config::workflows::WorkflowName,
+            request_id: RequestId,
+            #[serde(default)]
+            coordinates: CoordinateSpace,
+            #[serde(default)]
+            post_action: PostAction,
+            #[serde(default)]
+            return_observation: bool,
+        }
+        let Req {
+            name,
+            request_id,
+            coordinates,
+            post_action,
+            return_observation,
+        } = params(args)?;
+        if coordinates != CoordinateSpace::SourceNormalized || post_action != PostAction::Automatic
+        {
+            return Err(error(
+                -32602,
+                "Workflows require source_normalized coordinates and automatic post_action",
+            ));
+        }
+        let store = Self::workflow_store()?;
+        let entry = store.load(&name).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                error(-32002, format!("Workflow not found: {}", name.as_str()))
+            }
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => {
+                error(-32602, format!("Invalid workflow: {e}"))
+            }
+            _ => error(-32000, format!("Failed to load workflow: {e}")),
+        })?;
+        let act = Act {
+            envelope: None,
+            action: None,
+            update: None,
+            workflow: Some(Box::new(entry.workflow)),
+            request_id: Some(request_id),
+            coordinates,
+            post_action,
+            return_observation,
+        };
+        self.act(act, scope).await
+    }
+
     async fn act(&self, act: Act, scope: Scope) -> Result<Outbound, Value> {
         let options = SubmitOptions {
             post_action: act.post_action,
