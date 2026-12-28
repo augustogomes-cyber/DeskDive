@@ -61,7 +61,7 @@ pub(super) struct Work {
     pub decider: Arc<dyn Decider>,
     pub decider_calls_saved: u64,
     pub continuous: bool,
-    pub marker: Option<OverlayShape>,
+    pub markers: Vec<OverlayShape>,
     pub location: Option<Location>,
     pub overlay: Arc<dyn Overlay>,
     pub capture_request: CaptureRequest,
@@ -646,6 +646,18 @@ impl Work {
                 chord: chord.clone(),
             },
             Update::Ready(Action::Text(text)) => ResolvedStep::Text(text.clone()),
+            Update::Ready(Action::Inspect {
+                target: Some(target),
+            }) => {
+                let node = match target {
+                    Target::Node(id) => Some(*id),
+                    _ => None,
+                };
+                ResolvedStep::Inspect {
+                    target: self.locate(frame, source, target, "inspect").await?,
+                    node,
+                }
+            }
             Update::SemanticAction { intent, target, .. } => {
                 match intent.to_ascii_lowercase().as_str() {
                     "open_url" => ResolvedStep::OpenUrl(target.clone()),
@@ -719,6 +731,31 @@ impl Work {
                     to: point(to.point)?,
                     button: MouseButton::Left,
                 },
+                ResolvedStep::Inspect { target, node } => {
+                    let center = point(target.point)?;
+                    self.record_pointer(before, None, center)?;
+                    let label = node.map(|id| format!("#{id}"));
+                    self.markers.clear();
+                    self.markers.push(match target.bounds {
+                        Some(bounds) => crate::overlay::OverlayShape::Box { bounds },
+                        None => crate::overlay::OverlayShape::Circle {
+                            center,
+                            radius_px: 12.,
+                        },
+                    });
+                    if let Some(text) = label.clone() {
+                        self.markers
+                            .push(crate::overlay::OverlayShape::Label { at: center, text });
+                    }
+                    return Ok((
+                        Receipt {
+                            observation_id: before.observation_id,
+                            started_at: Instant::now(),
+                            completed_at: Instant::now(),
+                        },
+                        motion::target_roi(before.bounds, target, None),
+                    ));
+                }
                 _ => {
                     return Err(ControlError::ReviewRejected(
                         ReviewRejection::EvidenceUnavailable,
@@ -959,6 +996,29 @@ impl Work {
                     completed_at: Instant::now(),
                 },
                 None,
+            ));
+        }
+        if matches!(update, Update::Ready(Action::Inspect { target: Some(_) })) {
+            let target = match &update {
+                Update::Ready(Action::Inspect {
+                    target: Some(target),
+                }) => target.clone(),
+                _ => unreachable!(),
+            };
+            let mut before = self.before().await?;
+            let id = before.observation_id;
+            let started_at = Instant::now();
+            let goal = motion::goal(Action::Inspect {
+                target: Some(target),
+            })?;
+            let (receipt, _roi) = self.drive_fresh(&mut before, goal, pin).await?;
+            return Ok(executed(
+                Receipt {
+                    observation_id: id,
+                    started_at,
+                    completed_at: receipt.completed_at,
+                },
+                Some(receipt.started_at.saturating_duration_since(started_at)),
             ));
         }
         match gate::effect(&update) {

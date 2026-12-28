@@ -625,6 +625,10 @@ pub enum ResolvedStep {
     },
     Text(String),
     Wait(Duration),
+    Inspect {
+        target: ResolvedTarget,
+        node: Option<u64>,
+    },
     LaunchApp(String),
     OpenUrl(String),
     FocusWindow(String),
@@ -641,6 +645,7 @@ impl std::fmt::Debug for ResolvedStep {
             Self::Key { .. } => "ResolvedStep::Key",
             Self::Text { .. } => "ResolvedStep::Text",
             Self::Wait { .. } => "ResolvedStep::Wait",
+            Self::Inspect { .. } => "ResolvedStep::Inspect",
             Self::LaunchApp { .. } => "ResolvedStep::LaunchApp",
             Self::OpenUrl { .. } => "ResolvedStep::OpenUrl",
             Self::FocusWindow { .. } => "ResolvedStep::FocusWindow",
@@ -653,7 +658,8 @@ impl ResolvedAction {
         match self.step {
             ResolvedStep::Move(target)
             | ResolvedStep::Click { target, .. }
-            | ResolvedStep::Scroll { target, .. } => Some(ConfirmPreview::target(target)),
+            | ResolvedStep::Scroll { target, .. }
+            | ResolvedStep::Inspect { target, .. } => Some(ConfirmPreview::target(target)),
             ResolvedStep::Drag { from, to } => Some(ConfirmPreview::drag(from.point, to.point)),
             _ => None,
         }

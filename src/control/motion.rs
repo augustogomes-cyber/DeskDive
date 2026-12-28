@@ -199,15 +199,26 @@ impl Work {
             .ok_or_else(|| ModelError::Protocol("Missing motor target".into()))?;
         let end = targets.get(1).map(|t| t.0);
         let primitive = match goal {
-            MotorGoal::Locate { .. } => {
+            MotorGoal::Locate { query } => {
                 self.record_pointer(before, None, point)?;
-                self.marker = Some(match bounds {
+                let node = match query {
+                    crate::models::Target::Node(id) => Some(id),
+                    _ => None,
+                };
+                self.markers.clear();
+                self.markers.push(match bounds {
                     Some(bounds) => OverlayShape::Box { bounds },
                     None => OverlayShape::Circle {
                         center: point,
                         radius_px: 12.,
                     },
                 });
+                if let Some(id) = node {
+                    self.markers.push(OverlayShape::Label {
+                        at: point,
+                        text: format!("#{id}"),
+                    });
+                }
                 let receipt = Receipt {
                     observation_id: id,
                     started_at,

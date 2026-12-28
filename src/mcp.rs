@@ -1778,7 +1778,24 @@ impl Dispatcher<'_> {
             })?;
             return match session.external(request.operation(client)).await? {
                 ExternalReply::Semantic(snapshot) => {
-                    let mut data = json!({"semantic":snapshot});
+                    let targets = snapshot
+                        .nodes
+                        .iter()
+                        .filter(|n| !n.protected)
+                        .filter_map(|n| {
+                            let name = n.name.as_ref()?.trim();
+                            if name.is_empty() {
+                                return None;
+                            }
+                            let mut item = json!({"id": n.id, "role": n.role, "name": name});
+                            if let Some(bounds) = n.bounds {
+                                item["bounds"] = json!(bounds);
+                            }
+                            Some(item)
+                        })
+                        .take(128)
+                        .collect::<Vec<_>>();
+                    let mut data = json!({"semantic":snapshot, "targets": targets, "targeting_hint":"Use desktop_act target.node=<id> or a local command like 'click #<id>' / 'highlight #<id>'."});
                     add_handle(&mut data);
                     // A semantic traversal can span a scene change. Only check
                     // status again when there is a candidate link to publish.

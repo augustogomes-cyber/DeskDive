@@ -95,6 +95,9 @@ pub(super) fn parse(text: &str) -> Option<Update> {
         || lower.starts_with("veja ")
         || (lower.starts_with("inspect ") && !matches!(lower.as_str(), "inspect screen"))
         || lower.starts_with("inspecionar ")
+        || lower.starts_with("highlight ")
+        || lower.starts_with("destacar ")
+        || lower.starts_with("destaque ")
         || lower.starts_with("focus window ")
         || lower.starts_with("focar janela ")
         || lower.starts_with("foque janela ")
@@ -138,9 +141,9 @@ pub(super) fn parse(text: &str) -> Option<Update> {
                 .trim()
                 .trim_end_matches(['.', '!', '?'])
                 .trim();
-            if !target.is_empty() && target.chars().count() <= 120 {
+            if let Some(target) = parse_target_ref(target) {
                 return Some(Update::Ready(Action::Click {
-                    target: Target::Query(target.to_string()),
+                    target,
                     button: MouseButton::Left,
                     count: 1,
                 }));
@@ -153,6 +156,14 @@ pub(super) fn parse(text: &str) -> Option<Update> {
         || lower.starts_with("double click ")
         || lower.starts_with("right click ")
         || lower.starts_with("middle click ")
+        || lower.starts_with("clique ")
+        || lower.starts_with("clicar ")
+        || lower.starts_with("duplo clique ")
+        || lower.starts_with("clique duplo ")
+        || lower.starts_with("clique direito ")
+        || lower.starts_with("botao direito ")
+        || lower.starts_with("botão direito ")
+        || lower.starts_with("clique do meio ")
     {
         return named_click_command(text, &lower);
     }
@@ -383,12 +394,40 @@ fn open_target(target: &str) -> Option<Update> {
 fn named_target_command(text: &str, lower: &str) -> Option<Update> {
     let (verb, rest) = if lower.starts_with("point to ") {
         ("point", text["point to ".len()..].trim())
+    } else if lower.starts_with("apontar para ") {
+        ("point", text["apontar para ".len()..].trim())
+    } else if lower.starts_with("aponte para ") {
+        ("point", text["aponte para ".len()..].trim())
     } else if lower.starts_with("look at ") {
         ("point", text["look at ".len()..].trim())
+    } else if lower.starts_with("olhar para ") {
+        ("point", text["olhar para ".len()..].trim())
+    } else if lower.starts_with("veja ") {
+        ("point", text["veja ".len()..].trim())
     } else if lower.starts_with("inspect ") {
         ("point", text["inspect ".len()..].trim())
+    } else if lower.starts_with("inspecionar ") {
+        ("point", text["inspecionar ".len()..].trim())
+    } else if lower.starts_with("highlight ")
+        || lower.starts_with("destacar ")
+        || lower.starts_with("destaque ")
+    {
+        let n = if lower.starts_with("highlight ") {
+            "highlight ".len()
+        } else if lower.starts_with("destacar ") {
+            "destacar ".len()
+        } else {
+            "destaque ".len()
+        };
+        ("point", text[n..].trim())
     } else if lower.starts_with("focus window ") {
         ("focus", text["focus window ".len()..].trim())
+    } else if lower.starts_with("focar janela ") {
+        ("focus", text["focar janela ".len()..].trim())
+    } else if lower.starts_with("foque janela ") {
+        ("focus", text["foque janela ".len()..].trim())
+    } else if lower.starts_with("focar em ") {
+        ("focus", text["focar em ".len()..].trim())
     } else {
         return None;
     };
@@ -420,20 +459,53 @@ fn named_target_command(text: &str, lower: &str) -> Option<Update> {
             expected_effect: "Focus window".into(),
         });
     }
+    let target = parse_target_ref(rest)?;
     Some(Update::Ready(Action::Inspect {
-        target: Some(Target::Query(rest.to_string())),
+        target: Some(target),
     }))
 }
 
 fn named_click_command(text: &str, lower: &str) -> Option<Update> {
-    let (button, count, prefix_len) = if lower.starts_with("double click ") {
-        (MouseButton::Left, 2u8, "double click ".len())
-    } else if lower.starts_with("right click ") {
-        (MouseButton::Right, 1u8, "right click ".len())
-    } else if lower.starts_with("middle click ") {
-        (MouseButton::Middle, 1u8, "middle click ".len())
+    let (button, count, prefix_len) = if lower.starts_with("double click ")
+        || lower.starts_with("duplo clique ")
+        || lower.starts_with("clique duplo ")
+    {
+        let n = if lower.starts_with("double click ") {
+            "double click ".len()
+        } else if lower.starts_with("duplo clique ") {
+            "duplo clique ".len()
+        } else {
+            "clique duplo ".len()
+        };
+        (MouseButton::Left, 2u8, n)
+    } else if lower.starts_with("right click ")
+        || lower.starts_with("clique direito ")
+        || lower.starts_with("botao direito ")
+        || lower.starts_with("bot?o direito ")
+    {
+        let n = if lower.starts_with("right click ") {
+            "right click ".len()
+        } else if lower.starts_with("clique direito ") {
+            "clique direito ".len()
+        } else if lower.starts_with("botao direito ") {
+            "botao direito ".len()
+        } else {
+            "bot?o direito ".len()
+        };
+        (MouseButton::Right, 1u8, n)
+    } else if lower.starts_with("middle click ") || lower.starts_with("clique do meio ") {
+        let n = if lower.starts_with("middle click ") {
+            "middle click ".len()
+        } else {
+            "clique do meio ".len()
+        };
+        (MouseButton::Middle, 1u8, n)
     } else if lower.starts_with("click ") {
         (MouseButton::Left, 1u8, "click ".len())
+    } else if lower.starts_with("clique ") {
+        (MouseButton::Left, 1u8, "clique ".len())
+    } else if lower.starts_with("clicar ") {
+        (MouseButton::Left, 1u8, "clicar ".len())
     } else {
         return None;
     };
@@ -452,8 +524,9 @@ fn named_click_command(text: &str, lower: &str) -> Option<Update> {
             count,
         }));
     }
+    let target = parse_target_ref(target)?;
     Some(Update::Ready(Action::Click {
-        target: Target::Query(target.to_string()),
+        target,
         button,
         count,
     }))
@@ -501,6 +574,21 @@ fn open_app_or_folder(name: &str) -> Option<Update> {
         target: target.into(),
         expected_effect: "Launch app or folder".into(),
     })
+}
+
+fn parse_target_ref(text: &str) -> Option<Target> {
+    let raw = text.trim().trim_end_matches(['.', '!', '?']).trim();
+    if raw.is_empty() || raw.chars().count() > 120 {
+        return None;
+    }
+    let n = raw.strip_prefix('#').unwrap_or(raw);
+    if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+        let id = n.parse::<u64>().ok()?;
+        if id > 0 {
+            return Some(Target::Node(id));
+        }
+    }
+    Some(Target::Query(raw.to_string()))
 }
 
 fn open_url(target: &str) -> Option<Update> {
@@ -727,6 +815,42 @@ mod tests {
         assert_eq!(
             parse("look again"),
             Some(Update::Ready(Action::Inspect { target: None }))
+        );
+        assert_eq!(
+            parse("point to Save"),
+            Some(Update::Ready(Action::Inspect {
+                target: Some(Target::Query("Save".into()))
+            }))
+        );
+        assert_eq!(
+            parse("highlight 12"),
+            Some(Update::Ready(Action::Inspect {
+                target: Some(Target::Node(12))
+            }))
+        );
+        assert_eq!(
+            parse("click #7"),
+            Some(Update::Ready(Action::Click {
+                target: Target::Node(7),
+                button: MouseButton::Left,
+                count: 1
+            }))
+        );
+        assert_eq!(
+            parse("click Submit"),
+            Some(Update::Ready(Action::Click {
+                target: Target::Query("Submit".into()),
+                button: MouseButton::Left,
+                count: 1
+            }))
+        );
+        assert_eq!(
+            parse("focus window Notepad"),
+            Some(Update::SemanticAction {
+                intent: "focus_window".into(),
+                target: "Notepad".into(),
+                expected_effect: "Focus window".into()
+            })
         );
         assert_eq!(
             parse("press enter"),

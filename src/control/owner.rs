@@ -1024,12 +1024,14 @@ impl Owner {
                             self.status.observation_id = self.last.as_ref().map(|o| o.observation_id);
                             self.client_observation = None;
                         }
-                        match (work.marker, completion) {
-                            (Some(marker), Completion::Submitted(reply, None, None, Ok(receipt))) => {
+                        match (work.markers.is_empty(), completion) {
+                            (false, Completion::Submitted(reply, None, None, Ok(receipt))) => {
+                                let mut markers = work.markers;
                                 // Motor-generated annotations did not pass through submit.
-                                match ControlValidation::shape(&marker) {
-                                    Ok(()) => self.annotate(reply, vec![marker], Some(receipt)),
-                                    Err(error) => self.finish_step(reply, None, Err(error)),
+                                let invalid = markers.iter().find_map(|m| ControlValidation::shape(m).err());
+                                match invalid {
+                                    Some(error) => self.finish_step(reply, None, Err(error)),
+                                    None => self.annotate(reply, std::mem::take(&mut markers), Some(receipt)),
                                 }
                             }
                             (_, completion) => self.complete(completion, work.entry).await,
@@ -1986,7 +1988,7 @@ impl Owner {
             decider: self.models.decider.clone(),
             decider_calls_saved: 0,
             continuous: self.models.capabilities.continuous_motor,
-            marker: None,
+            markers: Vec::new(),
             location: None,
             desktop: self.desktop.clone(),
             overlay: self.overlay.clone(),

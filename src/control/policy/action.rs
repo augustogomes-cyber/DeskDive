@@ -121,7 +121,9 @@ impl PolicyAction {
             | Self::Release
             | Self::ReleaseAll
             | Self::HeldInputCleanup => return None,
-            Self::ReadOnly | Self::Native(Step::Wait(_)) => (Effect::ReadOnly, Class::ReadOnly),
+            Self::ReadOnly | Self::Native(Step::Wait(_)) | Self::Native(Step::Inspect { .. }) => {
+                (Effect::ReadOnly, Class::ReadOnly)
+            }
             Self::Native(Step::StillExport) => (Effect::StillExport, Class::StillExport),
             Self::Native(Step::Move(_)) => (Effect::DesktopInput, Class::Move),
             Self::Native(Step::Click { .. }) | Self::PressButton { .. } => {

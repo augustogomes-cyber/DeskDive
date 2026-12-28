@@ -882,7 +882,7 @@ async fn review_first_required_at_dispatch_refuses_unreviewed_input() {
         decider: models.decider,
         decider_calls_saved: 0,
         continuous: false,
-        marker: None,
+        markers: Vec::new(),
         location: None,
         overlay: Arc::new(FakeOverlay::new()),
         capture_request: Default::default(),
