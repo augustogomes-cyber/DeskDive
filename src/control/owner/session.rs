@@ -1010,7 +1010,24 @@ impl Owner {
                 {
                     let visible = crate::models::voice_output::visible_answer(&t.answer);
                     let trimmed = visible.trim();
-                    self.report.text = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                    let executed = crate::control::claim_check::executed_action_count(&t.steps);
+                    let text = if crate::control::claim_check::unsupported_completion_claim(
+                        trimmed, executed,
+                    ) {
+                        if executed == 0 {
+                            "I can't confirm that action happened because no desktop action was executed in this turn.".to_owned()
+                        } else {
+                            format!(
+                                "I can't confirm that completion claim from the recorded actions ({} desktop action(s) executed). {}",
+                                executed, trimmed
+                            )
+                        }
+                    } else {
+                        trimmed.to_owned()
+                    };
+                    if !text.is_empty() {
+                        self.report.text = Some(text);
+                    }
                 }
             }
             self.context.retire_objective(self.turn_id);

@@ -12,6 +12,7 @@ use tokio::{
 pub mod block;
 mod canvas;
 pub mod claim;
+mod claim_check;
 mod execution;
 mod gate;
 pub(crate) use gate::TextFieldContext;
