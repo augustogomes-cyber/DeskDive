@@ -542,6 +542,7 @@ impl DaemonServer {
                 settings: s.settings,
                 recording: s.recording,
                 watch: s.watch,
+                workflow_progress: s.session.workflow_progress,
             }));
         }
     }

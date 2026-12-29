@@ -48,6 +48,7 @@ pub struct QuickPanel {
     pub handoff_stop_failed: bool,
     pub recording: crate::recording::RecordingStatus,
     pub watch: crate::daemon::WatchStatus,
+    pub workflow_progress: Option<crate::host::ReviewProgress>,
 }
 
 impl QuickPanel {

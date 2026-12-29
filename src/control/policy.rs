@@ -407,7 +407,7 @@ impl PolicyGate {
                     .url_host()
                     .ok_or(PolicyReason::IdentityUnavailable)?,
             );
-        } else if self.has_app_rules(state) {
+        } else if self.has_app_rules(state) || self.settings.one_window_only {
             apps[0] = Some(request.app().ok_or(PolicyReason::IdentityUnavailable)?);
             if class == ActionClass::Drag {
                 apps[1] = Some(
@@ -421,6 +421,41 @@ impl PolicyGate {
         }
         let entry = entry?;
         let config = &state.config;
+        if self.settings.one_window_only
+            && matches!(
+                class,
+                ActionClass::Move
+                    | ActionClass::Click
+                    | ActionClass::Drag
+                    | ActionClass::Scroll
+                    | ActionClass::Hold
+            )
+        {
+            let observed = request
+                .target
+                .evidence
+                .foreground
+                .as_ref()
+                .ok_or(PolicyReason::IdentityUnavailable)?;
+            let focused = request
+                .entry
+                .as_ref()
+                .and_then(|e| e.window.as_ref())
+                .or(request.target.evidence.hit.as_ref())
+                .ok_or(PolicyReason::IdentityUnavailable)?;
+            if focused.id != observed.id {
+                return Err(PolicyReason::ActionNotAllowed);
+            }
+            if class == ActionClass::Drag {
+                let dest = request
+                    .destination
+                    .as_ref()
+                    .ok_or(PolicyReason::IdentityUnavailable)?;
+                if dest.id != observed.id {
+                    return Err(PolicyReason::ActionNotAllowed);
+                }
+            }
+        }
         for app in apps.into_iter().flatten() {
             if self.denies_app(state, class, app)? {
                 return Err(PolicyReason::AppNotAllowed);

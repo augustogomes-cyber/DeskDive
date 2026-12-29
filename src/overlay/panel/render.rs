@@ -265,12 +265,23 @@ impl Sheet<'_> {
             let label = self.label(
                 self.locale.text(MsgKey::ReviewStatusUnknown),
                 Type::Route,
-                room * 0.55,
+                room * 0.45,
             );
             room -= label.width + 8.;
             self.text(label, 38. + room + 8., self.y, SECONDARY);
         }
-        let route = self.label(panel.route(), Type::Route, room);
+        let route_text = if let Some(progress) = panel.workflow_progress {
+            let total = progress.completed_steps + progress.planned_steps;
+            format!(
+                "{}  ?  wf {}/{}",
+                panel.route(),
+                progress.completed_steps,
+                total
+            )
+        } else {
+            panel.route().to_string()
+        };
+        let route = self.label(&route_text, Type::Route, room);
         let bottom = self.y + route.height;
         self.text(route, 38., self.y, SECONDARY);
         self.y = bottom + 8.;

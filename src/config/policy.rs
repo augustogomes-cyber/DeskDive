@@ -5,6 +5,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 #[serde(default, deny_unknown_fields)]
 pub struct PolicySettings {
     pub require_verified_non_protected_entry: bool,
+    /// When true, pointer/gesture actions are refused outside the foreground
+    /// window observed for the admitted step (one-window-only mode).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_window_only: bool,
     #[serde(deserialize_with = "app_ids", skip_serializing_if = "Vec::is_empty")]
     pub allowed_apps: Vec<String>,
     #[serde(deserialize_with = "app_ids", skip_serializing_if = "Vec::is_empty")]
