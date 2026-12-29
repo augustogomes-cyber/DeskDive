@@ -707,6 +707,70 @@ async fn keyboard_targets_the_foreground_and_pointer_input_requires_a_hit() {
 }
 
 #[tokio::test]
+async fn one_window_only_blocks_pointer_actions_outside_observed_window() {
+    let mut gate = gate();
+    gate.settings.one_window_only = true;
+    let mut state = PolicyState::default();
+    let mut req = request(PolicyAction::Native(ResolvedStep::Click {
+        target: ResolvedTarget {
+            point: (5, 5),
+            bounds: None,
+        },
+        button: MouseButton::Left,
+        count: 1,
+    }));
+    req.target.evidence.foreground = Some(window("editor"));
+    req.target.evidence.hit = Some(window("editor"));
+    req.target.anchor = Some((5, 5));
+    req.entry = Some(entry(EntrySource::Uia, EntryState::Clear, 0));
+    assert_eq!(local(&gate, &mut state, req.clone()).await, Pass);
+
+    // Focused window differs from the observed foreground window.
+    req.entry = Some({
+        let mut e = entry(EntrySource::Uia, EntryState::Clear, 1);
+        e.window = Some(WindowIdentity {
+            id: "w2".into(),
+            app: Some("other".into()),
+            process_id: Some(99),
+            lifetime: Some("second".into()),
+        });
+        e
+    });
+    req.target.evidence.hit = Some(WindowIdentity {
+        id: "w2".into(),
+        app: Some("other".into()),
+        process_id: Some(99),
+        lifetime: Some("second".into()),
+    });
+    assert_eq!(
+        local(&gate, &mut state, req.clone()).await,
+        Deny(ActionNotAllowed)
+    );
+
+    // Drag destination outside pinned window is also denied.
+    let mut drag = request(PolicyAction::Native(ResolvedStep::Drag {
+        from: ResolvedTarget {
+            point: (5, 5),
+            bounds: None,
+        },
+        to: ResolvedTarget {
+            point: (10, 10),
+            bounds: None,
+        },
+    }));
+    drag.target.evidence.foreground = Some(window("editor"));
+    drag.target.evidence.hit = Some(window("editor"));
+    drag.target.anchor = Some((5, 5));
+    drag.entry = Some(entry(EntrySource::Uia, EntryState::Clear, 2));
+    drag.destination = Some(WindowIdentity {
+        id: "w2".into(),
+        app: Some("other".into()),
+        process_id: Some(99),
+        lifetime: Some("second".into()),
+    });
+    assert_eq!(local(&gate, &mut state, drag).await, Deny(ActionNotAllowed));
+}
+
 async fn drag_requires_both_app_identities_and_checks_both_lists() {
     let mut gate = gate();
     gate.settings.allowed_apps = vec!["editor".into(), "files".into(), "blocked".into()];
