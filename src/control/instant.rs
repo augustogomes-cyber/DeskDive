@@ -225,6 +225,7 @@ pub(super) fn parse(text: &str) -> Option<Update> {
         "press enter" => return Some(key_action(&["Enter"])),
         "press escape" => return Some(key_action(&["Escape"])),
         "press tab" => return Some(key_action(&["Tab"])),
+        "reload page" | "refresh page" => return Some(key_action(&["Ctrl", "r"])),
         _ => {
             if let Some(secs) = wait_seconds(phrase) {
                 return Some(Update::Ready(Action::Wait(
@@ -640,11 +641,42 @@ fn open_url(target: &str) -> Option<Update> {
 fn scroll_delta(phrase: &str) -> Option<i32> {
     // The desktop backends use positive for up (X11 button 4) and negative
     // for down (X11 button 5).
+    let small = [
+        "a bit",
+        "a little",
+        "a little bit",
+        "bit",
+        "little",
+        "slightly",
+        "um pouco",
+        "pouco",
+        "um pouquinho",
+    ];
     match phrase {
-        "scroll up" | "向上滚" => Some(3),
-        "scroll down" | "向下滚" => Some(-3),
+        "scroll up" | "??'??S??s" => Some(3),
+        "scroll down" | "??'??<??s" => Some(-3),
         "page up" => Some(8),
         "page down" => Some(-8),
+        "scroll up a bit"
+        | "scroll up a little"
+        | "scroll up a little bit"
+        | "scroll up bit"
+        | "scroll up little"
+        | "scroll up slightly"
+        | "rolar para cima um pouco"
+        | "rolar pra cima um pouco"
+        | "rolar para cima um pouquinho"
+        | "rolar pra cima um pouquinho" => Some(1),
+        "scroll down a bit"
+        | "scroll down a little"
+        | "scroll down a little bit"
+        | "scroll down bit"
+        | "scroll down little"
+        | "scroll down slightly"
+        | "rolar para baixo um pouco"
+        | "rolar pra baixo um pouco"
+        | "rolar para baixo um pouquinho"
+        | "rolar pra baixo um pouquinho" => Some(-1),
         _ => {
             let (direction, count) = phrase.strip_prefix("scroll ")?.split_once(' ')?;
             let sign = match direction {
@@ -652,6 +684,10 @@ fn scroll_delta(phrase: &str) -> Option<i32> {
                 "down" => -1,
                 _ => return None,
             };
+            let count = count.trim();
+            if small.contains(&count) {
+                return Some(sign);
+            }
             if !count.bytes().all(|c| c.is_ascii_digit()) {
                 return None;
             }
@@ -755,12 +791,20 @@ mod tests {
         }
         for (text, delta) in [
             ("scroll up", 3),
+            ("scroll up a bit", 1),
+            ("scroll up a little", 1),
+            ("scroll up slightly", 1),
             ("scroll up 5", 5),
             ("scroll up 100000000000000000000", 20),
             ("page up", 8),
+            ("rolar para cima um pouco", 1),
             ("scroll down", -3),
+            ("scroll down a little", -1),
+            ("scroll down a bit", -1),
+            ("scroll down slightly", -1),
             ("scroll down 25", -20),
             ("page down", -8),
+            ("rolar para baixo um pouco", -1),
         ] {
             assert_eq!(
                 parse(text),
@@ -834,6 +878,26 @@ mod tests {
 
     #[test]
     fn local_commands_cover_wait_and_inspect() {
+        assert_eq!(
+            parse("page up"),
+            Some(Update::Ready(Action::Scroll {
+                target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+                delta: 8,
+            }))
+        );
+        assert_eq!(
+            parse("page down"),
+            Some(Update::Ready(Action::Scroll {
+                target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+                delta: -8,
+            }))
+        );
+        assert_eq!(
+            parse("refresh page"),
+            Some(Update::Ready(Action::Key {
+                chord: vec!["Ctrl".into(), "r".into()]
+            }))
+        );
         assert_eq!(
             parse("wait 2 seconds"),
             Some(Update::Ready(Action::Wait(
