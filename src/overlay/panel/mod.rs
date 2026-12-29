@@ -27,6 +27,8 @@ pub enum PanelAction {
     SetPacing(ActionPacing),
     StartRecording,
     StopRecording,
+    PauseRecording,
+    ResumeRecording,
     ReplayHistory {
         session_id: uuid::Uuid,
         timestamp_ms: u64,

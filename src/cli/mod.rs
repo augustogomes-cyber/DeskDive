@@ -376,6 +376,10 @@ pub enum RecordCommand {
     Start,
     #[command(about = I18nCatalog::detect().text(MsgKey::RecStop))]
     Stop,
+    #[command(about = I18nCatalog::detect().text(MsgKey::RecPause))]
+    Pause,
+    #[command(about = I18nCatalog::detect().text(MsgKey::RecResume))]
+    Resume,
     #[command(about = I18nCatalog::detect().text(MsgKey::CliStatus))]
     Status,
 }
@@ -648,6 +652,8 @@ pub async fn dispatch_record(
     ipc.request(match action {
         RecordCommand::Start => IpcRequest::RecordStart,
         RecordCommand::Stop => IpcRequest::RecordStop,
+        RecordCommand::Pause => IpcRequest::RecordPause,
+        RecordCommand::Resume => IpcRequest::RecordResume,
         RecordCommand::Status => IpcRequest::RecordStatus,
     })
     .await

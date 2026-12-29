@@ -1467,7 +1467,7 @@ impl Owner {
                     let _ = self.pause_for(PauseCause::Operator).await;
                 }
             }
-            StartRecording | StopRecording => return,
+            StartRecording | StopRecording | PauseRecording | ResumeRecording => return,
             Resume => {
                 let _ = self.resume(ResumeOrigin::Ipc).await;
             }

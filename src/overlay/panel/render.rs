@@ -39,7 +39,9 @@ impl WatchStatus {
 // The popover and console share status semantics, including the ASCII catalog.
 impl RecordingStatus {
     pub(crate) fn ui_status(&self, text: impl Fn(MsgKey) -> &'static str) -> String {
-        if self.is_active() {
+        if self.state == RecordingState::Paused || self.state == RecordingState::ProtectedPaused {
+            format!("{} {}", text(MsgKey::BtnPause), self.formatted_elapsed())
+        } else if self.is_active() {
             text(MsgKey::RecActive).replace("{elapsed}", &self.formatted_elapsed())
         } else if self.state == RecordingState::Unavailable {
             text(MsgKey::RecUnavailable).into()
@@ -66,16 +68,31 @@ impl QuickPanel {
     /// Bind the label and the explicit action to the same menu snapshot.
     pub fn recording_action(&self) -> Option<(&'static str, PanelAction)> {
         let catalog = I18nCatalog::new(self.settings.locale);
-        if self.recording.is_active() {
-            Some((catalog.text(MsgKey::RecStop), PanelAction::StopRecording))
-        } else if self.recording.state == RecordingState::Unavailable
+        if self.recording.state == RecordingState::Unavailable
             || self
                 .review
                 .is_some_and(|review| review.handoff_ready.is_some())
         {
             None
+        } else if self.recording.is_active() {
+            Some((catalog.text(MsgKey::RecStop), PanelAction::StopRecording))
         } else {
             Some((catalog.text(MsgKey::RecStart), PanelAction::StartRecording))
+        }
+    }
+
+    pub fn recording_pause_action(&self) -> Option<(&'static str, PanelAction)> {
+        let catalog = I18nCatalog::new(self.settings.locale);
+        if !self.recording.is_active() {
+            return None;
+        }
+        if self.recording.state == RecordingState::Paused {
+            Some((
+                catalog.text(MsgKey::RecResume),
+                PanelAction::ResumeRecording,
+            ))
+        } else {
+            Some((catalog.text(MsgKey::RecPause), PanelAction::PauseRecording))
         }
     }
 }
@@ -461,6 +478,14 @@ impl Sheet<'_> {
             false,
             model.recording.ui_notice().map(|key| l.text(key)),
         );
+        if let Some((_, action)) = model.recording_pause_action() {
+            let key = if model.recording.state == RecordingState::Paused {
+                MsgKey::RecResume
+            } else {
+                MsgKey::RecPause
+            };
+            self.row(l.text(key), None, Some(Action(action)), false, None);
+        }
         self.divider();
         self.row(
             l.text(MsgKey::PanelLanguage),

@@ -459,6 +459,8 @@ msg_keys! {
     RecRow,
     RecStart,
     RecStop,
+    RecPause,
+    RecResume,
     RecActive,
     RecOff,
     RecUnavailable,

@@ -684,14 +684,33 @@ impl Drop for Apartment {
 #[derive(Default)]
 pub struct WinRecorder;
 
+#[derive(Clone, Copy, Debug)]
+enum Control {
+    Pause,
+    Resume,
+    Stop,
+}
+
 struct Session {
-    stop: mpsc::Sender<()>,
+    control: mpsc::Sender<Control>,
     worker: thread::JoinHandle<Result<RecordingOutcome>>,
 }
 
 impl ActiveRecordingSession for Session {
+    fn pause(&mut self) -> Result<()> {
+        self.control
+            .send(Control::Pause)
+            .map_err(|_| unavailable("Windows recording thread stopped"))
+    }
+
+    fn resume(&mut self) -> Result<()> {
+        self.control
+            .send(Control::Resume)
+            .map_err(|_| unavailable("Windows recording thread stopped"))
+    }
+
     fn stop(self: Box<Self>) -> Result<RecordingOutcome> {
-        let _ = self.stop.send(());
+        let _ = self.control.send(Control::Stop);
         self.worker
             .join()
             .map_err(|_| unavailable("Windows recording thread stopped"))?
@@ -717,7 +736,7 @@ impl RecordingBackend for WinRecorder {
         // The operator recording can composite the retained pill even when
         // WDA excludes the native HWND. Suppress before the first snapshot.
         let voice = crate::overlay::VoiceGuard::acquire()?;
-        let (stop, rx) = mpsc::channel();
+        let (control, rx) = mpsc::channel();
         let (ready, started) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("recording-win".into())
@@ -737,7 +756,7 @@ impl RecordingBackend for WinRecorder {
                 result
             })
             .map_err(unavailable)?;
-        let session = Box::new(Session { stop, worker });
+        let session = Box::new(Session { control, worker });
         if started.recv().is_err() {
             session.stop()?;
             return Err(unavailable("Windows recording did not start"));
@@ -751,7 +770,7 @@ fn record(
     file: PathBuf,
     tap: Option<Arc<AudioTap>>,
     status: &watch::Sender<RecordingStatus>,
-    stop: mpsc::Receiver<()>,
+    control: mpsc::Receiver<Control>,
     ready: mpsc::Sender<()>,
 ) -> Result<RecordingOutcome> {
     check(
@@ -810,6 +829,7 @@ fn record(
     let encoder = format!("{source} / Media Foundation H.264 ({mode})");
     let origin = timestamp_ns();
     let mut mixer = tap.as_deref().map(|t| AudioMixer::subscribe(t, origin));
+    let mut mixer_had_audio = false;
     let start = Instant::now();
     let mut sound: Option<Sound> = None;
     let id = uuid::Uuid::new_v4();
@@ -817,14 +837,21 @@ fn record(
     let movie = path.with_extension(format!("{id}.mux.mp4"));
     let mut first = true;
     let mut stopping = false;
+    let mut paused = false;
+    let mut pause_started: Option<Instant> = None;
+    let mut paused_total = Duration::ZERO;
     let period = Duration::from_secs(1) / FPS;
     let result = (|| -> Result<()> {
         loop {
-            if !stopping {
+            let active_elapsed = start
+                .elapsed()
+                .saturating_sub(paused_total)
+                .saturating_sub(pause_started.map(|at| at.elapsed()).unwrap_or_default());
+            if !stopping && !paused {
                 let pts = if first {
                     0
                 } else {
-                    (start.elapsed().as_nanos() / 100) as i64
+                    (active_elapsed.as_nanos() / 100) as i64
                 };
                 if !first {
                     match &mut capture {
@@ -852,22 +879,24 @@ fn record(
                     let _ = ready.send(());
                 }
             }
-            if let Some(mixer) = &mut mixer {
-                let now = timestamp_ns();
+            if let Some(m) = &mut mixer {
+                // Freeze the audio timeline while paused so the muxed track stays
+                // aligned with video PTS (which also excludes paused time).
+                let virtual_now = origin.saturating_add(active_elapsed.as_nanos() as u64);
                 let end = if stopping {
-                    now
+                    virtual_now
                 } else {
-                    now.saturating_sub(50_000_000)
+                    virtual_now.saturating_sub(50_000_000)
                 };
-                let mut result = Ok(());
-                mixer.drain(end, false, |index, pcm| {
-                    if result.is_err() {
+                let mut write_result = Ok(());
+                m.drain(end, false, |index, pcm| {
+                    if write_result.is_err() {
                         return;
                     }
                     if let Some(track) = &sound {
-                        result = track.write(&mf, index, pcm);
+                        write_result = track.write(&mf, index, pcm);
                     } else {
-                        result = Sound::start(&mf, &audio, index).and_then(|track| {
+                        write_result = Sound::start(&mf, &audio, index).and_then(|track| {
                             track.write(&mf, index, pcm)?;
                             sound = Some(track);
                             status.send_modify(|s| s.has_audio = true);
@@ -875,22 +904,82 @@ fn record(
                         });
                     }
                 });
-                result?;
+                write_result?;
+                mixer_had_audio |= m.has_audio();
             }
             if stopping {
                 return Ok(());
             }
-            let elapsed = start.elapsed();
-            let wait =
-                period - Duration::from_nanos((elapsed.as_nanos() % period.as_nanos()) as u64);
-            stopping = !matches!(
-                stop.recv_timeout(wait),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            ) || status.borrow().state == State::Stopping;
+            let wait = if paused {
+                Duration::from_millis(50)
+            } else {
+                period
+                    - Duration::from_nanos((active_elapsed.as_nanos() % period.as_nanos()) as u64)
+            };
+            match control.recv_timeout(wait) {
+                Ok(Control::Pause) => {
+                    if !paused {
+                        // Flush audio up to the pause point, then drop the mixer so
+                        // real-time frames during the pause are not buffered against a
+                        // frozen virtual timeline.
+                        if let Some(m) = &mut mixer {
+                            let virtual_now = origin.saturating_add(
+                                start.elapsed().saturating_sub(paused_total).as_nanos() as u64,
+                            );
+                            let mut write_result = Ok(());
+                            m.drain(virtual_now, false, |index, pcm| {
+                                if write_result.is_err() {
+                                    return;
+                                }
+                                if let Some(track) = &sound {
+                                    write_result = track.write(&mf, index, pcm);
+                                } else {
+                                    write_result =
+                                        Sound::start(&mf, &audio, index).and_then(|track| {
+                                            track.write(&mf, index, pcm)?;
+                                            sound = Some(track);
+                                            status.send_modify(|s| s.has_audio = true);
+                                            Ok(())
+                                        });
+                                }
+                            });
+                            write_result?;
+                            mixer_had_audio |= m.has_audio();
+                        }
+                        mixer = None;
+                        paused = true;
+                        pause_started = Some(Instant::now());
+                    }
+                }
+                Ok(Control::Resume) => {
+                    if let Some(at) = pause_started.take() {
+                        paused_total += at.elapsed();
+                        paused = false;
+                        // Rebase mixer origin so post-pause real timestamps map to the
+                        // virtual recording timeline (which excludes paused duration).
+                        if let Some(t) = tap.as_deref() {
+                            mixer = Some(AudioMixer::subscribe(
+                                t,
+                                origin.saturating_add(paused_total.as_nanos() as u64),
+                            ));
+                        }
+                    }
+                }
+                Ok(Control::Stop) => stopping = true,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => stopping = true,
+            }
+            if status.borrow().state == State::Stopping {
+                stopping = true;
+            }
         }
     })();
     drop(capture);
-    let elapsed_secs = start.elapsed().as_secs();
+    let elapsed_secs = start
+        .elapsed()
+        .saturating_sub(paused_total)
+        .saturating_sub(pause_started.map(|at| at.elapsed()).unwrap_or_default())
+        .as_secs();
     // A clean-capture failure after the ready signal leaves a usable prefix.
     // A failed Finalize must still prevent publication of the fragment.
     let result = video.writer.finish().and(result);

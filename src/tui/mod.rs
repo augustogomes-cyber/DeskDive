@@ -975,6 +975,16 @@ impl Console {
                         K::RecStart
                     })
                 ));
+                if rec.is_active() {
+                    body.push(format!(
+                        "[b] {}",
+                        t(if rec.state == RecordingState::Paused {
+                            K::RecResume
+                        } else {
+                            K::RecPause
+                        })
+                    ));
+                }
             }
         } else {
             match self.connection {

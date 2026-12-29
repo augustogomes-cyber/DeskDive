@@ -48,6 +48,7 @@ impl From<&QuickPanel> for Snapshot {
             };
             menu.push((id, label, action));
         }
+        // Pause/resume not exposed in the flat SNI menu yet.
         Self {
             title: format!("DeskDive · {}", panel.status_label()),
             tooltip: panel.tray_tooltip(),

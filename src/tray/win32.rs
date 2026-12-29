@@ -47,6 +47,7 @@ pub(crate) fn menu_items(panel: &QuickPanel) -> Vec<MenuItem> {
         ));
     }
     items.extend(panel.recording_action());
+    items.extend(panel.recording_pause_action());
     items
 }
 

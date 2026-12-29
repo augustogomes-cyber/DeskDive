@@ -20,6 +20,8 @@ type Reply = oneshot::Sender<Result<RecordingStatus, RecordingError>>;
 enum Command {
     Start(Reply),
     Stop(Reply),
+    Pause(Reply),
+    Resume(Reply),
 }
 
 pub(crate) struct ControllerInner {
@@ -42,6 +44,8 @@ struct Active {
     session: Box<dyn ActiveRecordingSession>,
     file: RecordingFile,
     started: Instant,
+    paused_total: Duration,
+    paused_at: Option<Instant>,
 }
 
 fn already_active() -> RecordingError {
@@ -132,8 +136,36 @@ impl ControllerInner {
         self.request(Command::Stop).await
     }
 
+    pub(crate) async fn pause(&self) -> Result<RecordingStatus, RecordingError> {
+        self.request(Command::Pause).await
+    }
+
+    pub(crate) async fn resume(&self) -> Result<RecordingStatus, RecordingError> {
+        self.request(Command::Resume).await
+    }
+
+    pub(crate) async fn toggle_pause(&self) -> Result<RecordingStatus, RecordingError> {
+        let state = self.status.borrow().state;
+        match state {
+            State::Paused => self.resume().await,
+            State::Recording | State::ProtectedPaused => self.pause().await,
+            State::Idle | State::Stopping | State::Unavailable | State::Failed => {
+                Err(RecordingError::new(Code::NotActive, "No active recording"))
+            }
+        }
+    }
+
     pub(crate) async fn shutdown(&self) {
         let _ = self.stop().await;
+    }
+}
+
+impl Active {
+    fn elapsed(&self) -> Duration {
+        self.started
+            .elapsed()
+            .saturating_sub(self.paused_total)
+            .saturating_sub(self.paused_at.map(|at| at.elapsed()).unwrap_or_default())
     }
 }
 
@@ -141,7 +173,7 @@ impl Coordinator {
     fn run(&self, rx: mpsc::Receiver<Command>) {
         for command in &rx {
             match command {
-                Command::Stop(reply) => {
+                Command::Stop(reply) | Command::Pause(reply) | Command::Resume(reply) => {
                     let _ = reply.send(Err(RecordingError::new(
                         Code::NotActive,
                         "No active recording",
@@ -161,12 +193,24 @@ impl Coordinator {
         }
     }
 
-    fn record(&self, active: Active, rx: &mpsc::Receiver<Command>) {
-        let mut tick = Duration::from_secs(1);
+    fn record(&self, mut active: Active, rx: &mpsc::Receiver<Command>) {
         loop {
-            match rx.recv_timeout(tick.saturating_sub(active.started.elapsed())) {
+            let paused = active.paused_at.is_some();
+            let timeout = if paused {
+                Duration::from_secs(3600)
+            } else {
+                let elapsed = active.elapsed();
+                Duration::from_secs(elapsed.as_secs() + 1).saturating_sub(elapsed)
+            };
+            match rx.recv_timeout(timeout.max(Duration::from_millis(50))) {
                 Ok(Command::Start(reply)) => {
                     let _ = reply.send(Err(already_active()));
+                }
+                Ok(Command::Pause(reply)) => {
+                    let _ = reply.send(self.pause_active(&mut active));
+                }
+                Ok(Command::Resume(reply)) => {
+                    let _ = reply.send(self.resume_active(&mut active));
                 }
                 Ok(Command::Stop(reply)) => {
                     let _ = reply.send(self.finish(active, None));
@@ -177,19 +221,66 @@ impl Coordinator {
                     return;
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if active.paused_at.is_some() {
+                        continue;
+                    }
                     let limit = self.settings.lock().unwrap().max_disk_mb;
                     let error = active.file.check_limit(limit).err();
                     if error.is_some() || self.status.borrow().error_code.is_some() {
                         let _ = self.finish(active, error);
                         return;
                     }
-                    let elapsed = active.started.elapsed().as_secs();
-                    tick = Duration::from_secs(elapsed + 1);
+                    let elapsed = active.elapsed().as_secs();
                     self.status
                         .send_if_modified(|s| s.elapsed_secs.replace(elapsed) != Some(elapsed));
                 }
             }
         }
+    }
+
+    fn pause_active(&self, active: &mut Active) -> Result<RecordingStatus, RecordingError> {
+        if active.paused_at.is_some() {
+            return Ok(self.status.borrow().clone());
+        }
+        if let Err(error) = active.session.pause() {
+            self.status.send_modify(|s| {
+                s.error_code = Some(error.code);
+                s.error_detail = Some(error.detail.clone());
+            });
+            return Err(error);
+        }
+        active.paused_at = Some(Instant::now());
+        let elapsed = active.elapsed().as_secs();
+        self.status.send_modify(|s| {
+            s.state = State::Paused;
+            s.elapsed_secs = Some(elapsed);
+            s.error_code = None;
+            s.error_detail = None;
+        });
+        Ok(self.status.borrow().clone())
+    }
+
+    fn resume_active(&self, active: &mut Active) -> Result<RecordingStatus, RecordingError> {
+        let Some(paused_at) = active.paused_at.take() else {
+            return Ok(self.status.borrow().clone());
+        };
+        if let Err(error) = active.session.resume() {
+            active.paused_at = Some(paused_at);
+            self.status.send_modify(|s| {
+                s.error_code = Some(error.code);
+                s.error_detail = Some(error.detail.clone());
+            });
+            return Err(error);
+        }
+        active.paused_total += paused_at.elapsed();
+        let elapsed = active.elapsed().as_secs();
+        self.status.send_modify(|s| {
+            s.state = State::Recording;
+            s.elapsed_secs = Some(elapsed);
+            s.error_code = None;
+            s.error_detail = None;
+        });
+        Ok(self.status.borrow().clone())
     }
 
     fn begin(&self) -> Result<Active, RecordingError> {
@@ -241,6 +332,8 @@ impl Coordinator {
             session,
             file,
             started: Instant::now(),
+            paused_total: Duration::ZERO,
+            paused_at: None,
         })
     }
 
@@ -276,9 +369,12 @@ impl Coordinator {
 
     fn finish(
         &self,
-        active: Active,
+        mut active: Active,
         reason: Option<RecordingError>,
     ) -> Result<RecordingStatus, RecordingError> {
+        if let Some(paused_at) = active.paused_at.take() {
+            active.paused_total += paused_at.elapsed();
+        }
         let reason = reason.or_else(|| {
             let status = self.status.borrow();
             status.error_code.map(|code| {
@@ -287,6 +383,7 @@ impl Coordinator {
         });
         self.status.send_modify(|s| s.state = State::Stopping);
         self.unsubscribe();
+        let finished_elapsed = active.elapsed().as_secs();
         let outcome = active.session.stop();
         // Windows signals ready only after writing a frame and returns
         // CleanUnsupported on a later loss only if the writer finalized.
@@ -302,7 +399,7 @@ impl Coordinator {
         };
         let settings = self.settings.lock().unwrap().clone();
         self.status.send_modify(|s| {
-            s.elapsed_secs = None;
+            s.elapsed_secs = Some(finished_elapsed);
             s.output_dir = settings.resolved_dir().map(|p| p.display().to_string());
             s.include_hud = settings.include_hud;
             if let Some(path) = file {

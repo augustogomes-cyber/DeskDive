@@ -787,7 +787,7 @@ impl DaemonServer {
             MemoryRead { .. } | MemoryAppend { .. } | MemoryForget { .. } | MemoryReload => {
                 return self.memory(request).await;
             }
-            RecordStart | RecordStop | RecordStatus => {
+            RecordStart | RecordStop | RecordPause | RecordResume | RecordStatus => {
                 let mut isolation = control.handoff_isolation();
                 if matches!(request, RecordStart) && *isolation.borrow_and_update() {
                     return Err(Failure::Invalid("blocked"));
@@ -820,6 +820,8 @@ impl DaemonServer {
                             result
                         }
                     }
+                    RecordPause => recording.pause().await,
+                    RecordResume => recording.resume().await,
                     _ => Ok(recording.status()),
                 };
                 return Ok(status
@@ -922,6 +924,8 @@ impl DaemonServer {
             }
             StartRecording => return self.request(IpcRequest::RecordStart).await,
             StopRecording => return self.request(IpcRequest::RecordStop).await,
+            PauseRecording => return self.request(IpcRequest::RecordPause).await,
+            ResumeRecording => return self.request(IpcRequest::RecordResume).await,
         }
         self.update_settings(patch, true, false)
             .await

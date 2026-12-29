@@ -439,6 +439,19 @@ impl Console {
                                 });
                             }
                         }
+                        Char('b') => {
+                            if let Some(status) = &self.status
+                                && status.recording.is_active()
+                            {
+                                return Action::Request(
+                                    if status.recording.state == RecordingState::Paused {
+                                        IpcRequest::RecordResume
+                                    } else {
+                                        IpcRequest::RecordPause
+                                    },
+                                );
+                            }
+                        }
                         Char('m' | 'c') => {
                             let k = if key == Char('m') {
                                 K::PanelMode

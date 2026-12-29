@@ -27,6 +27,8 @@ fn helmet() -> [u8; 36 * 36 * 4] {
 
 const START_RECORDING: isize = 4;
 const STOP_RECORDING: isize = 5;
+const PAUSE_RECORDING: isize = 6;
+const RESUME_RECORDING: isize = 7;
 
 pub(crate) fn recording_entry(
     panel: &crate::overlay::panel::QuickPanel,
@@ -36,6 +38,19 @@ pub(crate) fn recording_entry(
     let tag = match action {
         PanelAction::StartRecording => START_RECORDING,
         PanelAction::StopRecording => STOP_RECORDING,
+        _ => return None,
+    };
+    Some((tag, label))
+}
+
+pub(crate) fn recording_pause_entry(
+    panel: &crate::overlay::panel::QuickPanel,
+) -> Option<(isize, &'static str)> {
+    use crate::overlay::PanelAction;
+    let (label, action) = panel.recording_pause_action()?;
+    let tag = match action {
+        PanelAction::PauseRecording => PAUSE_RECORDING,
+        PanelAction::ResumeRecording => RESUME_RECORDING,
         _ => return None,
     };
     Some((tag, label))
@@ -235,6 +250,8 @@ mod native {
                 2 => PanelAction::Quit,
                 super::START_RECORDING => PanelAction::StartRecording,
                 super::STOP_RECORDING => PanelAction::StopRecording,
+                super::PAUSE_RECORDING => PanelAction::PauseRecording,
+                super::RESUME_RECORDING => PanelAction::ResumeRecording,
                 3 => {
                     let (session_id, timestamp_ms) = (*item.replay.borrow())?;
                     PanelAction::ReplayHistory {
@@ -363,6 +380,9 @@ mod native {
                     entries.insert(2, (3, catalog.text(MsgKey::BtnReplay)));
                 }
                 if let Some(recording) = super::recording_entry(panel) {
+                    entries.insert(entries.len() - 1, recording);
+                }
+                if let Some(recording) = super::recording_pause_entry(panel) {
                     entries.insert(entries.len() - 1, recording);
                 }
                 for (tag, label) in entries {

@@ -28,6 +28,7 @@ pub enum RecordingState {
     #[default]
     Idle,
     Recording,
+    Paused,
     ProtectedPaused,
     Stopping,
     Unavailable,
@@ -73,7 +74,10 @@ impl RecordingStatus {
     pub fn is_active(&self) -> bool {
         matches!(
             self.state,
-            RecordingState::Recording | RecordingState::ProtectedPaused | RecordingState::Stopping
+            RecordingState::Recording
+                | RecordingState::Paused
+                | RecordingState::ProtectedPaused
+                | RecordingState::Stopping
         )
     }
 
@@ -128,6 +132,18 @@ pub struct RecordingOutcome {
 }
 
 pub trait ActiveRecordingSession: Send {
+    fn pause(&mut self) -> Result<(), RecordingError> {
+        Err(RecordingError::new(
+            RecordingErrorCode::Unavailable,
+            "Recording pause is not supported by this backend",
+        ))
+    }
+    fn resume(&mut self) -> Result<(), RecordingError> {
+        Err(RecordingError::new(
+            RecordingErrorCode::Unavailable,
+            "Recording resume is not supported by this backend",
+        ))
+    }
     fn stop(self: Box<Self>) -> Result<RecordingOutcome, RecordingError>;
 }
 
@@ -242,11 +258,35 @@ struct FakeSession {
     encoder: String,
     has_audio: bool,
     stop_error: Option<RecordingError>,
+    pause_error: Option<RecordingError>,
+    resume_error: Option<RecordingError>,
     stop_delay: std::time::Duration,
     started: std::time::Instant,
+    paused_total: std::time::Duration,
+    paused_at: Option<std::time::Instant>,
 }
 
 impl ActiveRecordingSession for FakeSession {
+    fn pause(&mut self) -> Result<(), RecordingError> {
+        if let Some(err) = &self.pause_error {
+            return Err(err.clone());
+        }
+        if self.paused_at.is_none() {
+            self.paused_at = Some(std::time::Instant::now());
+        }
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<(), RecordingError> {
+        if let Some(err) = &self.resume_error {
+            return Err(err.clone());
+        }
+        if let Some(at) = self.paused_at.take() {
+            self.paused_total += at.elapsed();
+        }
+        Ok(())
+    }
+
     fn stop(self: Box<Self>) -> Result<RecordingOutcome, RecordingError> {
         if !self.stop_delay.is_zero() {
             std::thread::sleep(self.stop_delay);
@@ -254,9 +294,17 @@ impl ActiveRecordingSession for FakeSession {
         if let Some(err) = self.stop_error {
             return Err(err);
         }
+        let mut paused_total = self.paused_total;
+        if let Some(at) = self.paused_at {
+            paused_total += at.elapsed();
+        }
         Ok(RecordingOutcome {
             file: self.temp_path,
-            elapsed_secs: self.started.elapsed().as_secs(),
+            elapsed_secs: self
+                .started
+                .elapsed()
+                .saturating_sub(paused_total)
+                .as_secs(),
             has_audio: self.has_audio,
             encoder: self.encoder,
         })
@@ -306,8 +354,12 @@ impl RecordingBackend for FakeRecordingBackend {
             encoder: state.encoder,
             has_audio: state.has_audio,
             stop_error: state.stop_error,
+            pause_error: None,
+            resume_error: None,
             stop_delay: state.stop_delay,
             started: std::time::Instant::now(),
+            paused_total: std::time::Duration::ZERO,
+            paused_at: None,
         }))
     }
 }
@@ -361,6 +413,18 @@ impl RecordingController {
 
     pub async fn stop(&self) -> Result<RecordingStatus, RecordingError> {
         self.inner.stop().await
+    }
+
+    pub async fn pause(&self) -> Result<RecordingStatus, RecordingError> {
+        self.inner.pause().await
+    }
+
+    pub async fn resume(&self) -> Result<RecordingStatus, RecordingError> {
+        self.inner.resume().await
+    }
+
+    pub async fn toggle_pause(&self) -> Result<RecordingStatus, RecordingError> {
+        self.inner.toggle_pause().await
     }
 
     pub async fn shutdown(&self) {
